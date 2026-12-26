@@ -9,19 +9,11 @@ local msg = require 'mp.msg'
 ---@field timeout integer
 ---@field keybind string
 ---@field enabled boolean
----@field invidious string
----@field piped string
----@field nitter string
----@field libreddit string
 ---@field client_id string
 local o = {
     timeout = 2,
     keybind = 'D',
     enabled = false,
-    invidious = 'yewtu%.be',
-    piped = 'piped%.kavin%.rocks',
-    nitter = 'nitter%.net',
-    libreddit = 'libredd%.it',
     client_id = '700723249889149038'
 }
 require('mp.options').read_options(o, 'discord')
@@ -398,19 +390,6 @@ mp.register_event('file-loaded', function()
             RPC.activity.assets.large_image = 'discord'
         elseif path:find('drive%.google%.') then
             RPC.activity.assets.large_image = 'drive'
-        elseif path:find('twitter%.com') then
-            RPC.activity.assets.large_image = 'twitter'
-        elseif path:find('reddit%.com') or
-               path:find('redd%.it') then
-            RPC.activity.assets.large_image = 'reddit'
-        elseif path:find(o.invidious) then
-            RPC.activity.assets.large_image = 'invidious'
-        elseif path:find(o.piped) then
-            RPC.activity.assets.large_image = 'piped'
-        elseif path:find(o.nitter) then
-            RPC.activity.assets.large_image = 'nitter'
-        elseif path:find(o.libreddit) then
-            RPC.activity.assets.large_image = 'libreddit'
         else
             RPC.activity.assets.large_image = 'stream'
         end
