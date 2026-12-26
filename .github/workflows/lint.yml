@@ -25,19 +25,19 @@ jobs:
             std: lua51
           - ver: 5.2.4
             std: lua52c
-          - ver: luajit-2.0.5
+          - ver: luajit-2.0
             std: luajit
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Install lua [${{matrix.lua.ver}}]
-        uses: leafo/gh-actions-lua@v11
+        uses: leafo/gh-actions-lua@v13
         with:
           luaVersion: ${{matrix.lua.ver}}
       - name: Install luarocks
-        uses: leafo/gh-actions-luarocks@v5
+        uses: leafo/gh-actions-luarocks@v6
         with:
-          luarocksVersion: 3.12.2
+          luarocksVersion: 3.13.0
       - name: Install luacheck
         run: luarocks install luacheck
       - name: Lint with luacheck
