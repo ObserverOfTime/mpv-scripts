@@ -304,8 +304,23 @@ function RPC:handshake(version)
     msg.verbose('performed handshake')
 end
 
+---@param attempts integer[]
+---@param i integer
 ---@return string?
-function RPC:set_activity()
+function RPC:retry(attempts, i)
+    attempts[i] = attempts[i] + 1
+    if attempts[i] >= 5 then
+        msg.error('failed to set activity')
+        return nil
+    end
+    msg.info('reattempting to set activity')
+    return self:set_activity(attempts)
+end
+
+---@param attempts integer[]?
+---@return string?
+function RPC:set_activity(attempts)
+    attempts = attempts or {0, 0}
     if self.activity.details:len() > 127 then
         self.activity.details = self.activity.details:sub(1, 126) .. '…'
     end
@@ -316,16 +331,10 @@ function RPC:set_activity()
     }
     self:send(OP.FRAME, body)
     local res = self:recv(8)
-    if not res then
-        msg.info('reattempting to set activity')
-        return self:set_activity()
-    end
+    if not res then return self:retry(attempts, 1) end
     local _, len = self.unpack(res)
     res = utils.parse_json(self:recv(len))
-    if not res then
-        msg.info('reattempting to set activity')
-        return self:set_activity()
-    end
+    if not res then return self:retry(attempts, 2) end
     assert(res.cmd == 'SET_ACTIVITY', 'incorrect cmd')
     assert(res.nonce == nonce, 'incorrect nonce')
     if res.evt == 'ERROR' then
