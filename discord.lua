@@ -73,15 +73,35 @@ if RPC.unix then
     if _G.jit then
         msg.verbose('using', _G.jit.version)
         local ffi = require 'ffi'
+        if _G.jit.os == 'Linux' then
+            ffi.cdef [[
+                struct sockaddr {
+                    unsigned short int sa_family;
+                    char sa_data[14];
+                };
+                struct sockaddr_un {
+                    unsigned short int sun_family;
+                    char sun_path[108];
+                };
+            ]]
+        elseif _G.jit.os == 'OSX' then
+            ffi.cdef [[
+                struct sockaddr {
+                    unsigned char sa_len;
+                    unsigned char sa_family;
+                    char sa_data[14];
+                };
+                struct sockaddr_un {
+                    unsigned char sun_len;
+                    unsigned char sun_family;
+                    char sun_path[104];
+                };
+            ]]
+        else
+            msg.fatal('unsupported operating system: ', ffi.os)
+            return
+        end
         ffi.cdef [[
-            struct sockaddr {
-                unsigned short int sa_family;
-                char sa_data[14];
-            };
-            struct sockaddr_un {
-                unsigned short int sun_family;
-                char sun_path[108];
-            };
             int socket(int domain, int type, int protocol);
             int connect(int fd, const struct sockaddr *addr, unsigned int len);
             int recv(int fd, void *buf, unsigned int len, int flags);
@@ -213,7 +233,7 @@ end
 ---@return boolean
 function RPC:connect()
     local status, data
-    if _G.jit then
+    if _G.jit and self.unix then
         local ffi = package.loaded.ffi
         local addr = ffi.new('struct sockaddr_un[1]', { {
             sun_family = 1, -- AF_UNIX
@@ -250,7 +270,7 @@ function RPC:recv(len)
         assert(self:connect(), 'failed to connect')
     end
     local status, data
-    if _G.jit then
+    if _G.jit and self.unix then
         status, data = self._recv(self.socket, len)
     elseif self.unix then
         status, data = pcall(function()
@@ -278,7 +298,7 @@ function RPC:send(op, body)
     end
     local data = self.pack(op, body)
     msg.debug('sending', tohex(data))
-    if _G.jit then
+    if _G.jit and self.unix then
         local status = package.loaded.ffi.C
             .send(self.socket, data, #data, 0)
         assert(status ~= -1, self._strerror())
@@ -320,7 +340,7 @@ end
 ---@param attempts integer[]?
 ---@return string?
 function RPC:set_activity(attempts)
-    attempts = attempts or {0, 0}
+    attempts = attempts or { 0, 0 }
     if self.activity.details:len() > 127 then
         self.activity.details = self.activity.details:sub(1, 126) .. '…'
     end
@@ -347,7 +367,7 @@ end
 function RPC:disconnect()
     if self.socket then
         self:send(OP.CLOSE, '')
-        if _G.jit then
+        if _G.jit and self.unix then
             local status = package.loaded.ffi.C.close(self.socket)
             assert(status ~= -1, self._strerror())
         else

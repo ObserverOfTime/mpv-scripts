@@ -37,7 +37,7 @@ Discord rich presence in a single script.
 
 |              |  Windows  |  Linux  |  MacOS  |
 |:------------:|:---------:|:-------:|:-------:|
-|  **LuaJIT**  |     ✓     |    ✓    |    ✗    |
+|  **LuaJIT**  |     ✓     |    ✓    |    ✓    |
 |   **Lua**    |     ✓     |    ∗    |    ∗    |
 
 ∗ Requires [LuaSocket](https://w3.impa.br/~diego/software/luasocket/)
