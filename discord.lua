@@ -43,11 +43,16 @@ local function tohex(str)
     end)
 end
 
----@type string
-local VERSION = mp.get_property('mpv-version')
+local VERSION = mp.get_property('mpv-version') --[[@as string]]
 
 ---@enum OP
-local OP = {AUTHENTICATE = 0, FRAME = 1, CLOSE = 2}
+local OP = { AUTHENTICATE = 0, FRAME = 1, CLOSE = 2 }
+
+---@enum ACTIVITY
+local ACTIVITY = { PLAYING = 0, LISTENING = 2, WATCHING = 3, COMPETING = 5 }
+
+---@enum STATUS_DISPLAY
+local STATUS_DISPLAY = { NAME = 0, STATE = 1, DETAILS = 2 }
 
 ---@class unixstream
 ---@field connect fun()
@@ -68,15 +73,15 @@ local RPC = {
 
 if RPC.unix then
     local temp = os.getenv('XDG_RUNTIME_DIR')
-              or os.getenv('TMPDIR')
-              or os.getenv('TMP')
-              or os.getenv('TEMP')
-              or '/tmp'
-    RPC.path = temp..'/discord-ipc-0'
+        or os.getenv('TMPDIR')
+        or os.getenv('TMP')
+        or os.getenv('TEMP')
+        or '/tmp'
+    RPC.path = temp .. '/discord-ipc-0'
     if _G.jit then
         msg.verbose('using', _G.jit.version)
         local ffi = require 'ffi'
-        ffi.cdef[[
+        ffi.cdef [[
             struct sockaddr {
                 unsigned short int sa_family;
                 char sa_data[14];
@@ -96,6 +101,7 @@ if RPC.unix then
         function RPC._strerror()
             return ffi.string(ffi.C.strerror(ffi.errno()))
         end
+
         ---@param fd integer
         ---@param addr ffi.cdata*
         ---@return integer
@@ -103,6 +109,7 @@ if RPC.unix then
             local cast = ffi.cast('const struct sockaddr *', addr)
             return ffi.C.connect(fd, cast, ffi.sizeof(addr[0]))
         end
+
         ---@param fd integer
         ---@param len integer
         ---@return boolean, string
@@ -134,12 +141,16 @@ end
 ---@field url string
 
 ---@class Activity
+---@field type ACTIVITY?
+---@field status_display_type STATUS_DISPLAY?
 ---@field details string
 ---@field state string?
 ---@field timestamps Timestamps?
 ---@field buttons Button[]?
 ---@field assets Assets
 RPC.activity = {
+    type = ACTIVITY.WATCHING,
+    status_display_type = STATUS_DISPLAY.NAME,
     details = 'No file',
     state = nil,
     timestamps = nil,
@@ -158,6 +169,16 @@ function RPC.get_time()
     return math.floor(os.time() - pos)
 end
 
+---@return Timestamps
+function RPC.get_timestamps()
+    local start = RPC.get_time()
+    local duration = mp.get_property_number('duration')
+    return {
+        start = start,
+        ['end'] = duration and math.floor(start + duration) or nil
+    }
+end
+
 ---@param op OP
 ---@param body string?
 ---@return string
@@ -173,7 +194,7 @@ function RPC.pack(op, body)
         table.insert(bytes, string.char(len % (2 ^ 8)))
         len = math.floor(len / (2 ^ 8))
     end
-    return table.concat(bytes, '')..body
+    return table.concat(bytes, '') .. body
 end
 
 ---@param body string?
@@ -202,10 +223,10 @@ function RPC:connect()
     local status, data
     if _G.jit then
         local ffi = package.loaded.ffi
-        local addr = ffi.new('struct sockaddr_un[1]', {{
+        local addr = ffi.new('struct sockaddr_un[1]', { {
             sun_family = 1, -- AF_UNIX
             sun_path = self.path
-        }})
+        } })
         self.socket = ffi.C.socket(1, 1, 0) -- AF_UNIX, SOCK_STREAM, 0
         if self.socket ~= -1 then
             status = self._connect(self.socket, addr)
@@ -226,7 +247,7 @@ function RPC:connect()
         if status then return true end
     end
     self.socket = nil
-    msg.fatal(data, '('..self.path..')')
+    msg.fatal(data, '(' .. self.path .. ')')
     return false
 end
 
@@ -285,7 +306,7 @@ function RPC:handshake(version)
     }
     self:send(OP.AUTHENTICATE, body)
     local op, len = self.unpack(self:recv(8))
-    local res = utils.parse_json(self:recv(len))
+    local res = assert(utils.parse_json(self:recv(len)))
     assert(op == OP.FRAME, res.message)
     assert(res.evt == 'READY', res.message)
     msg.verbose('performed handshake')
@@ -294,12 +315,12 @@ end
 ---@return string?
 function RPC:set_activity()
     if self.activity.details:len() > 127 then
-        self.activity.details = self.activity.details:sub(1, 126)..'…'
+        self.activity.details = self.activity.details:sub(1, 126) .. '…'
     end
     local nonce = uuid()
     local body = utils.format_json {
         cmd = 'SET_ACTIVITY', nonce = nonce,
-        args = {activity = self.activity, pid = self.pid}
+        args = { activity = self.activity, pid = self.pid }
     }
     self:send(OP.FRAME, body)
     local res = self:recv(8)
@@ -337,6 +358,8 @@ end
 
 mp.register_event('idle-active', function()
     RPC.activity = {
+        type = ACTIVITY.WATCHING,
+        status_display_type = STATUS_DISPLAY.NAME,
         details = 'No file',
         state = nil,
         buttons = nil,
@@ -353,27 +376,25 @@ end)
 mp.register_event('file-loaded', function()
     local title = mp.get_property('media-title') or 'Untitled'
     local artist = mp.get_property('metadata/by-key/Artist')
-    title = artist and title..' - '..artist or title
-    local time = mp.get_property_number('duration')
-    time = time and 'Duration: '..os.date('!%T', time) or ''
+    title = artist and title .. ' - ' .. artist or title
     local plist = mp.get_property_number('playlist-count')
     if plist > 1 then
-        local item = mp.get_property('playlist-pos')
-        plist = (' [%d/%d]'):format(item + 1, plist)
-        item = mp.get_property(('playlist/%d/title'):format(item))
+        local pos = mp.get_property('playlist-pos') --[[@as integer]]
+        RPC.activity.state = ('Playlist: %d of %d'):format(pos + 1, plist)
+        local item = mp.get_property(('playlist/%d/title'):format(pos))
         if item then title = item end
     else
-        plist = ''
+        RPC.activity.state = nil
     end
     local path = mp.get_property('path')
     if path and path:find('^https?://') then
         if path:find('youtube%.com') or
-           path:find('youtu%.be') then
+            path:find('youtu%.be') then
             RPC.activity.assets.large_image = 'youtube'
         elseif path:find('twitch%.tv') then
             RPC.activity.assets.large_image = 'twitch'
         elseif path:find('cdn%.discordapp%.com') or
-               path:find('media%.discordapp%.net') then
+            path:find('media%.discordapp%.net') then
             RPC.activity.assets.large_image = 'discord'
         elseif path:find('drive%.google%.') then
             RPC.activity.assets.large_image = 'drive'
@@ -394,14 +415,22 @@ mp.register_event('file-loaded', function()
             RPC.activity.assets.large_image = 'stream'
         end
         RPC.activity.buttons = {
-            {label = 'Open URL', url = path}
+            { label = 'Open URL', url = path }
         }
     else
         RPC.activity.buttons = nil
         RPC.activity.assets.large_image = 'mpv'
     end
+    local video = mp.get_property_native('current-tracks/video')
+    if video and not video.albumart then
+        RPC.activity.type = ACTIVITY.WATCHING
+        RPC.activity.assets.large_text = nil
+    else
+        RPC.activity.type = ACTIVITY.LISTENING
+        RPC.activity.assets.large_text = mp.get_property('metadata/by-key/Album')
+    end
+    RPC.activity.status_display_type = STATUS_DISPLAY.DETAILS
     RPC.activity.details = title
-    RPC.activity.state = time..plist
     RPC.activity.assets.small_image = 'pause'
     RPC.activity.assets.small_text = 'Paused'
     RPC.activity.timestamps = nil
@@ -413,7 +442,7 @@ end)
 
 mp.register_event('seek', function()
     if not mp.get_property_bool('pause') then
-        RPC.activity.timestamps = {start = RPC.get_time()}
+        RPC.activity.timestamps = RPC.get_timestamps()
     end
 end)
 
@@ -423,7 +452,7 @@ mp.observe_property('paused-for-cache', 'bool', function(_, value)
         RPC.activity.assets.small_image = 'play'
         RPC.activity.assets.small_text = 'Playing'
     else
-        RPC.activity.timestamps = {start = RPC.get_time()}
+        RPC.activity.timestamps = RPC.get_timestamps()
         RPC.activity.assets.small_image = 'play'
         RPC.activity.assets.small_text = 'Playing'
     end
@@ -435,7 +464,7 @@ mp.observe_property('core-idle', 'bool', function(_, value)
         RPC.activity.assets.small_image = 'pause'
         RPC.activity.assets.small_text = 'Loading'
     else
-        RPC.activity.timestamps = {start = RPC.get_time()}
+        RPC.activity.timestamps = RPC.get_timestamps()
         RPC.activity.assets.small_image = 'play'
         RPC.activity.assets.small_text = 'Playing'
     end
@@ -447,7 +476,7 @@ mp.observe_property('pause', 'bool', function(_, value)
         RPC.activity.assets.small_image = 'pause'
         RPC.activity.assets.small_text = 'Paused'
     else
-        RPC.activity.timestamps = {start = RPC.get_time()}
+        RPC.activity.timestamps = RPC.get_timestamps()
         RPC.activity.assets.small_image = 'play'
         RPC.activity.assets.small_text = 'Playing'
     end
@@ -462,12 +491,17 @@ mp.observe_property('eof-reached', 'bool', function(_, value)
 end)
 
 local timer = mp.add_periodic_timer(o.timeout, function()
+    local state = RPC.activity.state
+    if mp.get_property_bool('pause') and not mp.get_property_bool('idle-active') then
+        RPC.activity.state = ('Paused at %s'):format(mp.get_property_osd('time-pos'))
+    end
     local curr = utils.format_json(RPC.activity)
     if RPC._last ~= curr then
         RPC:set_activity()
         RPC._last = curr
     end
-end)
+    RPC.activity.state = state
+end) --[[@as mp.timer]]
 
 mp.add_key_binding(o.keybind, 'toggle-discord-rpc', function()
     o.enabled = not o.enabled
